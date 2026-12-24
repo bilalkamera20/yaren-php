@@ -1,213 +1,157 @@
 <?php
+declare(strict_types=1);
+
 error_reporting(0);
 ini_set('memory_limit', '256M');
 set_time_limit(0);
-if (ob_get_level() == 0) ob_start();
+if (ob_get_level() === 0) {
+    ob_start();
+}
 
-// ============================================================
-//  SABİTLER VE PROXY TANIMLARI
-// ============================================================
-const UA             = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36';
-const CLIENT_VERSION = '3.1.4';
-define('CATALOG_URL', 'https://vavoo.to/mediahubmx-catalog.json');
 define('OUTPUT_FILE', 'nernur.txt');
 
-// Gelişmiş Yedekli Worker Proxy Havuzu
-$fallback_proxies = [
-    "https://1.vavturktv.workers.dev",
-    "https://2.vavturktv.workers.dev",
-    "https://3.vavturktv.workers.dev",
-    "https://4.vavturktv.workers.dev",
-    "https://5.vavturktv.workers.dev",
-    "https://6.vavturktv.workers.dev",
-    "https://7.vavturktv.workers.dev",
-    "https://8.vavturktv.workers.dev",
-    "https://9.vavturktv.workers.dev",
-    "https://10.vavturktv.workers.dev",
-    "https://11.vavturktv.workers.dev",
-    "https://12.vavturktv.workers.dev",
-    "https://13.vavturktv.workers.dev",
-    "https://14.vavturktv.workers.dev",
-    "https://15.vavturktv.workers.dev",
-    "https://16.vavturktv.workers.dev",
-    "https://17.vavturktv.workers.dev",
-    "https://18.vavturktv.workers.dev",
-    "https://19.vavturktv.workers.dev",
-    "https://20.vavturktv.workers.dev",
-    "https://21.vavturktv.workers.dev",
-    "https://22.vavturktv.workers.dev",
-    "https://23.vavturktv.workers.dev",
-    "https://24.vavturktv.workers.dev",
-    "https://25.vavturktv.workers.dev",
-    "https://nur.bilalkamera20.workers.dev",
-    "https://halil.bilalkamera20.workers.dev",
-    "https://adam.bilalkamera20.workers.dev",
-    "https://bilal.bilalkamera20.workers.dev",
-    "https://balkica.bilalkamera20.workers.dev",
-    "https://hmeb.bilalkamera20.workers.dev",
-    "https://nernur.bilalkamera20.workers.dev",
-    "https://vav20.bilalkamera20.workers.dev",
-    "https://vavoo-iptv-proxy.bilalkamera20.workers.dev",
-    "https://yaren.bilalkamera20.workers.dev",
-    "https://denem.bilalkamera20.workers.dev",
-    "https://20.bilalkamera20.workers.dev",
-    "https://yw.bilalkamera20.workers.dev",
-    "https://fb.bilalkamera20.workers.dev",
-    "https://ner.bilalkamera20.workers.dev"
+$outputFile = getenv('OUTPUT_FILE') ?: OUTPUT_FILE;
+$initialCursors = range(0, 14900, 100);
+
+$countries = [
+    1  => ['Turkey', 'Türkiye'],
+    2  => ['Germany', 'Almanya'],
+    3  => ['France', 'Fransa'],
+    4  => ['France Sport', 'Fransa Sport'],
+    5  => ['Spain', 'İspanya'],
+    6  => ['Italy', 'İtalya'],
+    7  => ['Netherlands', 'Hollanda'],
+    8  => ['United Kingdom', 'Birleşik Krallık'],
+    9  => ['Portugal', 'Portekiz'],
+    10 => ['Russia', 'Rusya'],
+    11 => ['Poland', 'Polonya'],
+    12 => ['Romania', 'Romanya'],
+    13 => ['Balkans', 'Balkanlar'],
+    14 => ['Albania', 'Arnavutluk'],
+    15 => ['Bulgaria', 'Bulgaristan'],
+    16 => ['Arabia', 'Arabistan'],
 ];
 
-// Ortam değişkeninden (ENV) PROXY_BASE değerini al ve ayrıştır
-function parse_env_proxies() {
-    $env_proxy = getenv('PROXY_BASE');
-    if (!$env_proxy) {
-        return [];
-    }
-    $raw_list = preg_split('/[,;\r\n]+/', $env_proxy);
-    $proxies = [];
-    foreach ($raw_list as $item) {
-        $trimmed = trim($item);
-        if (!empty($trimmed)) {
-            $proxies[] = rtrim($trimmed, '/');
-        }
-    }
-    return $proxies;
-}
-
-$env_proxies = parse_env_proxies();
-$worker_proxies = !empty($env_proxies) ? $env_proxies : $fallback_proxies;
-
-const PING_URLS = [
-    'https://www.vypn.net/api/app/ping',
-    'https://www.vavoo.tv/api/app/ping',
-    'https://cache.vypn.net/api/app/ping',
+$categoryPriority = [
+    'TR Spor'     => 1,
+    'TR Ulusal'   => 2,
+    'TR Film'     => 3,
+    'TR Haber'    => 4,
+    'TR Yaşam'    => 5,
+    'TR Yerel'    => 6,
+    'TR Radyo'    => 7,
+    'TR Müzik'    => 8,
+    'TR Belgesel' => 9,
+    'TR Çocuk'    => 10,
+    'TR Dini'     => 11,
+    'TR Diğer'    => 12,
 ];
 
-const DEFAULT_GROUPS = [
-    'Turkey'
-];
-
-// ============================================================
-//  HTTP POST
-// ============================================================
-function http_post($url, $payload, $extra_headers = []) {
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => json_encode($payload),
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_TIMEOUT        => 20,
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => false,
-        CURLOPT_HTTPHEADER     => array_merge([
-            'Content-Type: application/json; charset=utf-8',
-            'User-Agent: ' . UA,
-            'Accept: */*',
-        ], $extra_headers),
-    ]);
-    $body = curl_exec($ch);
-    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $err  = curl_error($ch);
-    curl_close($ch);
-    return ['ok' => $body !== false && $code < 400, 'body' => $body, 'code' => $code, 'err' => $err];
-}
-
-// ============================================================
-//  TOKEN (İmza Alımı)
-// ============================================================
-function get_signature() {
-    $uid = bin2hex(random_bytes(16));
-    $ts  = round(microtime(true) * 1000);
-    $payload = [
-        'reason' => 'app-focus', 'locale' => 'de', 'theme' => 'dark',
-        'metadata' => [
-            'device'  => ['type' => 'desktop', 'uniqueId' => $uid],
-            'os'      => ['name' => 'win32', 'version' => 'Windows 10 Pro',
-                          'abis' => ['x64'], 'host' => 'PC'],
-            'app'     => ['platform' => 'electron'],
-            'version' => ['package' => 'net.vypn.app', 'binary' => '3.1.0', 'js' => '3.1.0'],
-        ],
-        'appFocusTime' => 0, 'playerActive' => false, 'playDuration' => 0,
-        'devMode' => false, 'hasAddon' => true, 'castConnected' => false,
-        'package' => 'net.vypn.app', 'version' => '3.1.0', 'process' => 'app',
-        'firstAppStart' => $ts, 'lastAppStart' => $ts, 'ipLocation' => null,
-        'adblockEnabled' => true,
-        'proxy' => ['supported' => ['ss'], 'engine' => 'Mu', 'enabled' => false, 'autoServer' => true],
-        'iap'   => ['supported' => false],
-    ];
-    foreach (PING_URLS as $u) {
-        $r = http_post($u, $payload);
-        if ($r['ok']) {
-            $d   = json_decode($r['body'], true);
-            $sig = $d['sig'] ?? $d['addonSig'] ?? $d['signature'] ?? $d['token'] ?? null;
-            if ($sig) { return $sig; }
-        }
+function cleanChannelName(?string $name): string
+{
+    if ($name === null || trim($name) === '') {
+        return 'Bilinmeyen Kanal';
     }
-    return null;
-}
 
-// ============================================================
-//  TEMİZLEME VE KATEGORİZASYON FONKSİYONLARI
-// ============================================================
-function clean_channel_name($name) {
-    if (!$name) return "Bilinmeyen Kanal";
-
-    $s = (string)$name;
-    $s = preg_replace('/^\s*(?:4K\s*)?TR\s*:\s*/i', '', $s);
-    $s = preg_replace('/\s*\.[bcs]\b/i', '', $s);
-    $s = preg_replace('/\s+(?:4K|UHD|FHD|HD\+|HD|SD|HEVC|RAW|H265|H\.265|FEED)(?=\s|$)/i', '', $s);
-    $s = preg_replace('/S\s*[\x00-\x1F\x7F-\xFF\?\s]*NEMA/iu', 'SINEMA', $s);
-    $s = preg_replace('/DREAM\s*T\s*R\s*K/iu', 'DREAM TURK', $s);
-    $s = preg_replace('/MINICA/iu', 'MINIKA', $s);
-    $s = preg_replace('/\s+/', ' ', $s);
+    $s = $name;
+    $s = preg_replace('/^\s*(?:4K\s*)?TR\s*:\s*/iu', '', $s) ?? $s;
+    $s = preg_replace('/\s*\.[bcs]\b/iu', '', $s) ?? $s;
+    $s = preg_replace(
+        '/\s+(?:4K|UHD|FHD|HD\+|HD|SD|HEVC|RAW|H265|H\.265|FEED)(?=\s|$)/iu',
+        '',
+        $s
+    ) ?? $s;
+    $s = preg_replace('/S\s*[\x00-\x1F\x7F-\xFF?\s]*NEMA/iu', 'SINEMA', $s) ?? $s;
+    $s = preg_replace('/DREAM\s*T\s*R\s*K/iu', 'DREAM TURK', $s) ?? $s;
+    $s = preg_replace('/MINICA/iu', 'MINIKA', $s) ?? $s;
+    $s = preg_replace('/TRT\s*M\s*Z\s*K/iu', 'TRT MUZIK', $s) ?? $s;
+    $s = preg_replace('/\s+/u', ' ', $s) ?? $s;
 
     return trim($s);
 }
 
-function normalize_for_category($name) {
-    $s = clean_channel_name($name);
+function normalizeForCategory(?string $name): string
+{
+    $s = cleanChannelName($name);
 
-    $char_map = [
+    $charMap = [
         'Ç' => 'C', 'ç' => 'c',
         'Ğ' => 'G', 'ğ' => 'g',
         'İ' => 'I', 'I' => 'I', 'ı' => 'i',
         'Ö' => 'O', 'ö' => 'o',
         'Ş' => 'S', 'ş' => 's',
-        'Ü' => 'U', 'ü' => 'u'
+        'Ü' => 'U', 'ü' => 'u',
+        'Â' => 'A', 'â' => 'a',
+        'Î' => 'I', 'î' => 'i',
+        'Û' => 'U', 'û' => 'u',
     ];
-    $s = strtr($s, $char_map);
+    $s = strtr($s, $charMap);
 
-    $search  = ['/\bT RK\b/u', '/\bT RKIYEM\b/u', '/\bBENG\b/u', '/\bBENGT\b/u', '/\bAK T\b/u', '/\bS\s*NEMA\b/u', '/\bM N KA\b/u', '/\bOCUK\b/u', '/\bM Z K\b/u', '/\bS ZC\b/u', '/\bSZC\b/u', '/\bLKE\b/u', '/\bYE IL AM\b/u', '/\bYE IL[ ]?CAM\b/u', '/\bT[ÜU]RK\b/ui'];
-    $replace = ['TURK', 'TURKIYEM', 'BENGU', 'BENGUT', 'AKIT', 'SINEMA', 'MINIKA', 'COCUK', 'MUZIK', 'SOZCU', 'SOZCU', 'ULKE', 'YESILCAM', 'YESILCAM', 'TURK'];
+    $replacements = [
+        '/\bT RK\b/iu'          => 'TURK',
+        '/\bT RKIYEM\b/iu'     => 'TURKIYEM',
+        '/\bBENG\b/iu'          => 'BENGU',
+        '/\bBENGT\b/iu'         => 'BENGUT',
+        '/\bAK T\b/iu'          => 'AKIT',
+        '/\bS\s*NEMA\b/iu'      => 'SINEMA',
+        '/\bM N KA\b/iu'        => 'MINIKA',
+        '/\bOCUK\b/iu'          => 'COCUK',
+        '/\bM\s*Z\s*K\b/iu'     => 'MUZIK',
+        '/\bS ZC\b/iu'          => 'SOZCU',
+        '/\bSZC\b/iu'           => 'SOZCU',
+        '/\bLKE\b/iu'           => 'ULKE',
+        '/\bYE IL AM\b/iu'      => 'YESILCAM',
+        '/\bYE IL[ ]?CAM\b/iu'  => 'YESILCAM',
+        '/\bT[ÜU]RK\b/iu'       => 'TURK',
+        '/\bCI\s*EVERSE\b/iu'   => 'CINEVERSE',
+        '/\bBARIS\s*MANCO\b/iu' => 'BARIS MANCO',
+        '/\bRUMEL\b/iu'         => 'RUMELI',
+        '/\bLALEGUL\b/iu'       => 'LALEGUL',
+    ];
 
-    $s = preg_replace($search, $replace, $s);
+    foreach ($replacements as $pattern => $replace) {
+        $s = preg_replace($pattern, $replace, $s) ?? $s;
+    }
+
     return $s;
 }
 
-function categorize_channel($name) {
-    $s = normalize_for_category($name);
+function hasSportKeyword(string $name): bool
+{
+    $s = normalizeForCategory($name);
+    $sportPattern =
+        'BEIN SPO[RT]{0,3}S?|BEIN\s*1|S[- ]?SPORTS?|\bS SPORT\b|SPOR SMART|'
+        . 'EUROSPORT|\bNBA\b|TJK TV|TIVIBU ?SPOR|TIVIBUSPOR|TRT SPOR|TABII SPOR|'
+        . 'EXXEN SPO[RT]?|\bHT SPOR\b|EKOL SPOR|SPORTS TV|IDMAN TV|GALATASARAY TV|'
+        . '\bFB TV\b|\bGS TV\b|SARAN SPORT|SMART SPOR|SPOR|SPORT';
 
-    if (preg_match('/KARADENIZ\s*BRT|TRT\s*MUZIK/i', $s)) {
+    return (bool) preg_match('/' . $sportPattern . '/iu', $s);
+}
+
+function categorizeChannel(string $name): string
+{
+    $s = normalizeForCategory($name);
+
+    if (preg_match('/KARADENIZ\s*BRT/iu', $s)) {
         return 'TR Diğer';
     }
 
     $rules = [
-        'TR Spor'       => '/BEIN SPO[RT]{0,3}S?|\bBEIN 1\b|S[- ]?SPORTS?|\bS SPORT\b|SPOR SMART|EUROSPORT|\bNBA\b|TJK TV|TIVIBU ?SPOR|TIVIBUSPOR|TRT SPOR|TABII SPOR|EXXEN SPO[RT]?|\bHT SPOR\b|EKOL SPOR|SPORTS TV|IDMAN TV|GALATASARAY TV|\bFB TV\b|\bGS TV\b|SARAN SPORT|SMART SPOR|\bSPOR\b|\bSPORT\b/i',
-        'TR Radyo'      => '/\b(RADIO|RADYO)\b|\b(FM|MBAT FM|EFKAR FM|FMTV|F ?M)\b(?!\s*TV)|POWERTURK|POWER FM|SHOW RADYO|ALEM (?:FM|RADYO)|BABA RADYO|KRAL POP RADYO|PAL STATION|X NOSTALJI|RADIO ROCK|STANBUL FM/i',
-        'TR Çocuk'      => '/CARTOON|BOOMERANG|DISNEY|NICK(?:ELODEON|TOONS|JR|JUNIOR|\b)|BABY ?TV|BABYTV|MINIKA|MINICA|POKEMON|ANIMATION|ANIMASYON|TRT ?COCUK|COCUK HD|\bCOCUK\b|ANKA|BEN ?10|ANGRY BIRDS|CAILLOU|PEPPA|PEPE|HEIDI|SIRINLER|TOM & JERRY|SUNGER|SUNGER\s*BOB|SPIDERMAN|BARBIE|PIJAMA|PIRIL|RAFADAN|KELOGLAN|KUKULI|KUKILI|KOSTEBEK|CHICKY|BOOBA|WAKFU|GABBY|TAYO|NILOYA|PISI|LEYLEK|MASAL|CANIM KARDESIM|ADIBESA|MOMO|ALVIN|VIKINGLER|TRANSFORMERS|TROL AVCILARI|SMART\s*COCUK|COCUK\s*SMART|ILAHI COCUK|CILGIN ORMAN|KRAL SAKIR|SERCE KUS|ITFAYECI SAM|MUFFETIS|MAYMUNLAR|ELIF VE|ELIFIN|MIMOCAN|HAPSUU|RUYA TRENI|MASA KOCAAYI|PAK PIRPIR|LIMON ZEYTIN|GONCA TV|NASREDDIN|SEKER HOCA|SEVIMLI DOSTLAR|PAW PETROL|OSCAR COLLERDE|SL NILOYA|CBEEBIES|DUCK TV|JIM ?JAM|ENGLISH CLUB TV|EBA TV|TAVSAN|PATRON BEBEK|DIYARI|BAHA\b|SEF ROKKA|BULMACA KULESI|AKILLI TAVSAN|AKLILI|DA VINC KIDS|DA VINCI KIDS|DINAMIK ANIMASYON|BEST ANIMASYON|YILDIZ KIZ|KONUSAN TOM|JURASSIC WORLD|MONTAG|64\s*KARE/i',
-        'TR Belgesel'   => '/DISCOVERY|NATIONAL GEOGRAPHIC|NAT ?GEO|\bHISTORY\b|ANIMAL PLANET|DA VINCI(?! KIDS)|VIASAT|BBC EARTH|LOVE NATURE|TRT BELGESEL|EPIC DRAMA|TARIH TV|TARIM TV|TGRT BELGESEL|INVESTIGATION|DMAX|DOCUBOX|DOCU SCREEN|SCIENCE|\bIZ TV\b|YABAN|OUTDOOR|CHASSE|ANIMAUX|AGRO TV|CIFTCI TV|REDBULL TV|\bTLC\b/i',
-        'TR Yaşam'      => '/24 KITCHEN|GURME|BEIN GURME|LIFESTYLE|\bLIFE TV\b|FASHION|WM TV|EGE ILE GAGA|24 RAW|\bTVEM\b|\bTV EM\b|AUTOMOTO|LINE TV|BILGILENDIRME|WOMAN|TELEGRAM/i',
-        'TR Haber'      => '/\b24\s*TV\b|\bTV\s*24\b|\b24\s*HABER\b|^24$|\bHABER\b|\bNEWS\b|BLOOMBERG|\bCNN\b|EKOTURK|\bEKO ?TURK\b|\bEKOL\b|A ?PARA|APARA|PARANIN|HALK TV|TELE ?1|SOZCU|\bSZC\b|BENGU|BENGUTURK|TRT WORLD|TRT HABER|\bDHA\b|LIDER HABER|FLASH|FLASH HABER|MEDYA HABER|GLOBAL HABER|TRABZON HABER|BEIN SPORTS HABER|TURKHABER|HABERTURK|\bARTI TV\b|\bAKIT\b|TVNET|TV NET|MELTEM|A HABER|ULKE|A NEWS|KRT|ULUSAL/i',
-        'TR Film'       => '/DREAM|DINAMIK\s*TURK|SINEMA|CINEMA|SINEMAX|SINEVIZYON|\bMOVIES?\b|MOVIEMAX|MOVIESMART|BEIN MOVIES|BEIN BOX|BOX OFFICE|\bFX\b|FX HD|YESILCAM|GLOBAL BOX|PROTURK|FIX CINEMA|KINGBOX|ARENA BOX|SHOWMAX|SHOW MAX|REAL BOX|SMART BOX|BEST (?:AKSIYON|BILIMKURGU|DRAM|HABABAM|IMBD|KOMEDI|KORKU|LOCA|NETFLIX|SALON|SAVAS|TURK|WESTERN|YESILCAM)|MAX|\bLOCA\b|\bSALON\b|\bVIZYON\b|AKSIYON|KOMEDI|\bKORKU\b|\bDRAM\b|WESTERN|BILIM ?KURGU|\bSAVAS\b|\bIMBD\b|\bIMDB\b|\bFILM\b|FILMBOX|HORROR|OSCAR|KEMAL SUNAL|\b007\b|\bCINE ?1\b|SIFIR TV|SON C BOOM|\bYERLI\b|SPIDERMAN(?! TV)|ARENA BOX|MOVIE SMART|\bMTURK TV\b/i',
-        'TR Ulusal'     => '/\bTRT\b|\bTRT 1\b|\bTRT ?2\b|TRT2|\bTRT 3\b|TRT AVAZ|TRT TURK|TRT KURDI|TRT 4K|TRT EBA|\bKANAL D\b|\bATV\b|ATV AVRUPA|ATV EUROPA|STAR TV|\bSTAR\b|STAR HD|SHOW TV|SHOW TURK|\bSHOW\b|\bFOX\b|NOW ?TV|\bNOW\b|TV ?8|TV8[.,]5|BEYAZ TV|BEYAZ HD|\bBEYAZ\b|\b360\b|\bA2\b|TV ?100|TV ?4|TEVE ?2|TEVE2|CNN TURK|\bBRT ?[0-9]|\bBRTV\b|EURO ?D|EURO ?STAR|\bNTV\b|EXXEN TV|TIVITURK|TABII|OLAY TURK|KANAL AVRUPA|\bKANAL 7\b|KANAL 7 (?:AVRUPA|EUROPA)|EURO D|EURO STAR|SHOW TV EUROPA|TGRT EU|DUGUN TV|\bTBMM\b|\bTV 1\b|TVO TV|BEIN IZ/i',
-        'TR Dizi'       => '/SERIES|\bDIZI\b|BEIN SERIES|DIZISMART/i',
-        'TR Müzik'      => '/POWER TURK|POWER ?TV|POWERTURK|POWER (?:DANCE|LOVE|HD)|\bPOWER\b|KRAL POP|KRAL ?TV|\bKRAL\b|NR ?1|NUMBER ?1|NUMBER ONE|DAMAR|ARABESK|AKUSTIK|AHMET KAYA|IBRAHIM ERKAL|IBRAHIM TATLISES|\bTATLISES\b|ZERRIN OZER|SEZEN AKSU|TARKAN|SELDA BAGCAN|CENGIZ KURTOGLU|MAHSUN KIRMIZIGUL|MUSLUM GURSES|YILDIZ TILBE|FERDI TAYFUR|DURSUN AL|MTV LIVE|VINTAGE MUSIC|RETRO TURK|TURKCE POP|TURKCE KLASIK|SLOW KARADENIZ|\bSLOW\b|\bZARA\b|\bSONER ARICA\b|MUZIK|\bFM TV\b|\bFMTV\b|REDBOX/i',
-        'TR Dini'       => '/DIYANET|MEHTAP|HILAL|KUDUS|SEMERKAND|LALEGUL|MERCAN TV|VUSLAT|KARDELEN|DIYAR TV|\bDOST TV\b|\bYOL TV\b|HAYAT|HAYIRLI|HZ MERYEM|HZ OMER|HZ YUSUF|MAM EBU|ASHABI KEHF|HASAN VE HUSEYIN|SAT ?7 TURK|TRT DIYANET|\bTV ?5\b|\bTV5\b|REHBER|ILAHI|ILKE TV|MESAJ TV|SURELER|TURKCE MEAL|DURSUN AL ERZINCANLI|YUNUS EMRE|CEM TV|BARBAROS TV|ASLAN TV|TYT TURK|SATRANC|FASIL/i',
-        'TR Yerel'      => '/TVDEN|TV DEN|ADANA|ADIYAMAN|AFYON|AKSARAY|ALANYA|ANAKKALE|\bANKARA\b|ANKA TV|ANKARA TURKIYEM|SANLIURFA|ANTALYA|\bBURSA\b|ELAZIG|ERCIS|ERZURUM|ESKISEHIR|\bES TV\b|\bER TV\b|ETV KAYSERI|ETV MANISA|GAZIANTEP|\bICEL\b|KAHRAMANMARAS|KAYSERI|KOCAELI|KON TV|KONYA|MALATYA|MERSIN|ORDU|ALTAS TV|SIVAS|TRABZON|TUNCELI|DERSIM|\bURFA\b|IZMIR TV|TON TV|KIBRIS|EDIRNE|DENIZLI|\bKAY TV\b|KENT TURK|HUNAT|\bOBB\b|KANAL 12|KANAL 15|KANAL 23|KANAL 24|KANAL 26|KANAL 3\b|KANAL 32|KANAL 33|KANAL 34|KANAL 360|KANAL 42|KANAL 58|KANAL 68|KANAL FIRAT|KANAL URFA|KANAL V\b|\bKANAL Z\b|KANAL T\b|KANAL HAYAT|GUNEYDOGU|\bEGE\b|TEK RUMELI|YENI KOCAELI|OLAY TV|\bGRT\b|SUN RTV|SUN TV|\bKOY TV\b|IZMIR|TIVI 6|TV 41|TV 42|TV 52|TV 264|KOZA TV|MC EU|MERCAN|KADIRGA|\bFANATIK\b|AS TV|ISVI|GURBET24|T\.A\.Y|TAY TV|\bTAY\b|\bTMB\b|AV TV|MAVI KARADENIZ|EGE ILE GAGA|GAZIANTEP GRT|VIYANA TV|LUYS|EDESSA|BIR TV|ANADOLU|DIYAR|ERTV|HRT|VIZYON 58|ADA TV|CAN TV|DEHA|SIFIR|EKIN TURK|AFROTURK|ARAS|ARKADAG|VATAN|DORU|AKSU TV|KARE TV|ON 4|ON 6|PAMUKKALE|UCANKUS|DENIZ POSTASI/i'
+        'TR Spor'     => 'BEIN SPO[RT]{0,3}S?|BEIN\s*1|S[- ]?SPORTS?|\bS SPORT\b|SPOR SMART|EUROSPORT|\bNBA\b|TJK TV|TIVIBU ?SPOR|TIVIBUSPOR|TRT SPOR|TABII SPOR|EXXEN SPO[RT]?|\bHT SPOR\b|EKOL SPOR|SPORTS TV|IDMAN TV|GALATASARAY TV|\bFB TV\b|\bGS TV\b|SARAN SPORT|SMART SPOR|SPOR|SPORT',
+        'TR Radyo'    => '\b(RADIO|RADYO)\b|\b(FM|MBAT FM|EFKAR FM|FMTV|F ?M)\b(?!\s*TV)|POWERTURK|POWER FM|SHOW RADYO|ALEM (?:FM|RADYO)|BABA RADYO|KRAL POP RADYO|PAL STATION|X NOSTALJI|RADIO ROCK|STANBUL FM',
+        'TR Çocuk'    => 'CARTOON|BOOMERANG|DISNEY|NICK(?:ELODEON|TOONS|JR|JUNIOR|\b)|BABY ?TV|BABYTV|MINIKA|MINICA|POKEMON|ANIMATION|ANIMASYON|TRT ?COCUK|COCUK HD|\bCOCUK\b|ANKA|BEN ?10|ANGRY BIRDS|CAILLOU|PEPPA|PEPE|HEIDI|SIRINLER|TOM & JERRY|SUNGER|SUNGER\s*BOB|SPIDERMAN|BARBIE|PIJAMA|PIRIL|RAFADAN|KELOGLAN|KUKULI|KUKILI|KOSTEBEK|CHICKY|BOOBA|WAKFU|GABBY|TAYO|NILOYA|PISI|LEYLEK|MASAL|CANIM KARDESIM|ADIBESA|MOMO|ALVIN|VIKINGLER|TRANSFORMERS|TROL AVCILARI|SMART\s*COCUK|COCUK\s*SMART|ILAHI COCUK|CILGIN ORMAN|KRAL SAKIR|SERCE KUS|ITFAYECI SAM|MUFFETIS|MAYMUNLAR|ELIF VE|ELIFIN|MIMOCAN|HAPSUU|RUYA TRENI|MASA KOCAAYI|PAK PIRPIR|LIMON ZEYTIN|GONCA TV|NASREDDIN|SEKER HOCA|SEVIMLI DOSTLAR|PAW PETROL|OSCAR COLLERDE|SL NILOYA|CBEEBIES|DUCK TV|JIM ?JAM|ENGLISH CLUB TV|EBA TV|TAVSAN|PATRON BEBEK|DIYARI|BAHA\b|SEF ROKKA|BULMACA KULESI|AKILLI TAVSAN|AKLILI|DA VINC KIDS|DA VINCI KIDS|DINAMIK ANIMASYON|BEST ANIMASYON|YILDIZ KIZ|KONUSAN TOM|JURASSIC WORLD|MONTAG|64\s*KARE',
+        'TR Belgesel' => 'DISCOVERY|NATIONAL GEOGRAPHIC|NAT ?GEO|\bHISTORY\b|ANIMAL PLANET|DA VINCI(?! KIDS)|VIASAT|BBC EARTH|LOVE NATURE|TRT BELGESEL|EPIC DRAMA|TARIH TV|TARIM TV|TGRT BELGESEL|INVESTIGATION|DMAX|DOCUBOX|DOCU SCREEN|SCIENCE|\bIZ TV\b|YABAN|OUTDOOR|CHASSE|ANIMAUX|AGRO TV|CIFTCI TV|REDBULL TV|\bTLC\b',
+        'TR Yaşam'    => '24 KITCHEN|GURME|BEIN GURME|LIFESTYLE|\bLIFE TV\b|FASHION|WM TV|EGE ILE GAGA|24 RAW|\bTVEM\b|\bTV EM\b|AUTOMOTO|LINE TV|BILGILENDIRME|WOMAN|TELEGRAM',
+        'TR Haber'    => '(?:^|\b)24(?:\s*TV|\s*HABER)?(?:\b|$)|\bTV\s*24\b|HABER|\bNEWS\b|BLOOMBERG|\bCNN\b|EKOTURK|\bEKO ?TURK\b|\bEKOL\b|A ?PARA|APARA|PARANIN|HALK TV|TELE ?1|SOZCU|\bSZC\b|BENGU|BENGUTURK|TRT WORLD|TRT HABER|\bDHA\b|LIDER HABER|FLASH|FLASH HABER|MEDYA HABER|GLOBAL HABER|TRABZON HABER|BEIN SPORTS HABER|TURKHABER|HABERTURK|\bARTI TV\b|\bAKIT\b|TVNET|TV NET|MELTEM|A HABER|ULKE|A NEWS|KRT|ULUSAL',
+        'TR Film'     => 'CINEVERSE|CI\s*EVERSE|DREAM|DINAMIK\s*TURK|SINEMA|CINEMA|CINEMALAR|GLOBALLER|SINEMAX|SINEVIZYON|\bMOVIES?\b|MOVIEMAX|MOVIESMART|BEIN MOVIES|BEIN BOX|BOX OFFICE|\bFX\b|FX HD|YESILCAM|GLOBAL BOX|PROTURK|FIX CINEMA|KINGBOX|ARENA BOX|SHOWMAX|SHOW MAX|REAL BOX|SMART BOX|BEST (?:AKSIYON|BILIMKURGU|DRAM|HABABAM|IMBD|KOMEDI|KORKU|LOCA|NETFLIX|SALON|SAVAS|TURK|WESTERN|YESILCAM)|MAX|\bLOCA\b|\bSALON\b|\bVIZYON\b|AKSIYON|KOMEDI|\bKORKU\b|\bDRAM\b|WESTERN|BILIM ?KURGU|\bSAVAS\b|\bIMBD\b|\bIMDB\b|\bFILM\b|FILMBOX|HORROR|OSCAR|KEMAL SUNAL|KEMAL SUNA|\b007\b|\bCINE ?1\b|SIFIR TV|SON C BOOM|\bYERLI\b|SPIDERMAN(?! TV)|ARENA BOX|MOVIE SMART|\bMTURK TV\b|SERIES|\bDIZI\b|BEIN SERIES|DIZISMART',
+        'TR Müzik'    => 'TRT\s*MZK|TRT\s*MUZIK|90LAR|90\s*LAR|BARIS\s*MANCO|ROCK|TEMPO|RUMEL|POP|MUZIK|M\s*Z\s*K|POWER TURK|POWER ?TV|POWERTURK|POWER (?:DANCE|LOVE|HD)|\bPOWER\b|KRAL POP|KRAL ?TV|\bKRAL\b|NR ?1|NUMBER ?1|NUMBER ONE|DAMAR|ARABESK|AKUSTIK|AHMET KAYA|IBRAHIM ERKAL|IBRAHIM TATLISES|\bTATLISES\b|ZERRIN OZER|SEZEN AKSU|TARKAN|SELDA BAGCAN|CENGIZ KURTOGLU|MAHSUN KIRMIZIGUL|MUSLUM GURSES|YILDIZ TILBE|FERDI TAYFUR|\bFERDI\b|DURSUN AL|MTV LIVE|VINTAGE MUSIC|RETRO TURK|TURKCE POP|TURKCE KLASIK|SLOW KARADENIZ|\bSLOW\b|\bZARA\b|\bSONER ARICA\b|\bFM TV\b|\bFMTV\b|REDBOX',
+        'TR Dini'     => 'LALEGUL|DIYANET|MEHTAP|HILAL|KUDUS|SEMERKAND|MERCAN TV|VUSLAT|KARDELEN|DIYAR TV|\bDOST TV\b|\bYOL TV\b|HAYAT|HAYIRLI|HZ MERYEM|HZ OMER|HZ YUSUF|MAM EBU|ASHABI KEHF|HASAN VE HUSEYIN|SAT ?7 TURK|TRT DIYANET|\bTV ?5\b|\bTV5\b|REHBER|ILAHI|ILKE TV|MESAJ TV|SURELER|TURKCE MEAL|DURSUN AL ERZINCANLI|YUNUS EMRE|CEM TV|BARBAROS TV|ASLAN TV|TYT TURK|SATRANC|FASIL',
+        'TR Ulusal'   => '\bTRT\b|\bTRT 1\b|\bTRT ?2\b|TRT2|\bTRT 3\b|TRT AVAZ|TRT TURK|TRT KURDI|TRT 4K|TRT EBA|\bKANAL D\b|\bATV\b|ATV AVRUPA|ATV EUROPA|STAR TV|\bSTAR\b|STAR HD|SHOW TV|SHOW TURK|\bSHOW\b|\bFOX\b|NOW ?TV|\bNOW\b|TV ?8|TV8[.,]5|BEYAZ TV|BEYAZ HD|\bBEYAZ\b|\b360\b|\bA2\b|TV ?100|TV ?4|TEVE ?2|TEVE2|CNN TURK|\bBRT ?[0-9]|\bBRTV\b|EURO ?D|EURO ?STAR|\bNTV\b|EXXEN TV|TIVITURK|TABII|OLAY TURK|KANAL AVRUPA|\bKANAL 7\b|KANAL 7 (?:AVRUPA|EUROPA)|EURO D|EURO STAR|SHOW TV EUROPA|TGRT EU|DUGUN TV|\bTBMM\b|\bTV 1\b|TVO TV|BEIN IZ',
+        'TR Yerel'    => 'TVDEN|TV DEN|ADANA|ADIYAMAN|AFYON|AKSARAY|ALANYA|ANAKKALE|\bANKARA\b|ANKA TV|ANKARA TURKIYEM|SANLIURFA|ANTALYA|\bBURSA\b|ELAZIG|ERCIS|ERZURUM|ESKISEHIR|\bES TV\b|\bER TV\b|ETV KAYSERI|ETV MANISA|GAZIANTEP|\bICEL\b|KAHRAMANMARAS|KAYSERI|KOCAELI|KON TV|KONYA|MALATYA|MERSIN|ORDU|ALTAS TV|SIVAS|TRABZON|TUNCELI|DERSIM|\bURFA\b|IZMIR TV|TON TV|KIBRIS|EDIRNE|DENIZLI|\bKAY TV\b|KENT TURK|HUNAT|\bOBB\b|KANAL 12|KANAL 15|KANAL 23|KANAL 24|KANAL 26|KANAL 3\b|KANAL 32|KANAL 33|KANAL 34|KANAL 360|KANAL 42|KANAL 58|KANAL 68|KANAL FIRAT|KANAL URFA|KANAL V\b|\bKANAL Z\b|KANAL T\b|KANAL HAYAT|GUNEYDOGU|\bEGE\b|TEK RUMELI|YENI KOCAELI|OLAY TV|\bGRT\b|SUN RTV|SUN TV|\bKOY TV\b|IZMIR|TIVI 6|TV 41|TV 42|TV 52|TV 264|KOZA TV|MC EU|MERCAN|KADIRGA|\bFANATIK\b|AS TV|ISVI|GURBET24|T.A.Y|TAY TV|\bTAY\b|\bTMB\b|AV TV|MAVI KARADENIZ|EGE ILE GAGA|GAZIANTEP GRT|VIYANA TV|LUYS|EDESSA|BIR TV|ANADOLU|DIYAR|ERTV|HRT|VIZYON 58|ADA TV|CAN TV|DEHA|SIFIR|EKIN TURK|AFROTURK|ARAS|ARKADAG|VATAN|DORU|AKSU TV|KARE TV|ON 4|ON 6|PAMUKKALE|UCANKUS|DENIZ POSTASI',
     ];
 
     foreach ($rules as $cat => $pattern) {
-        if (preg_match($pattern, $s)) {
+        if (preg_match('/' . $pattern . '/iu', $s)) {
             return $cat;
         }
     }
@@ -215,124 +159,232 @@ function categorize_channel($name) {
     return 'TR Diğer';
 }
 
-// ============================================================
-//  KATALOG ÇEKME
-// ============================================================
-function fetch_catalog_group($group, $signature) {
-    $channels = [];
-    $cursor = 0;
-    for ($page = 0; $page < 15; $page++) {
-        $payload = [
-            'language' => 'tr', 'region' => 'TR', 'catalogId' => 'iptv', 'id' => 'iptv',
-            'adult' => false, 'search' => '', 'sort' => 'name',
-            'filter' => ['group' => $group],
-            'cursor' => $cursor, 'clientVersion' => CLIENT_VERSION,
-        ];
-        $r = http_post(CATALOG_URL, $payload, ['mediahubmx-signature: ' . $signature]);
-        if (!$r['ok']) break;
-        $data = json_decode($r['body'], true);
-        if (!is_array($data)) break;
-        $items = $data['items'] ?? [];
-        if (empty($items)) break;
-
-        foreach ($items as $itm) {
-            $raw_name = $itm['name'] ?? '';
-            $name = clean_channel_name($raw_name);
-            if ($name === '') $name = 'Isimsiz Kanal';
-
-            $resolved_group = categorize_channel($raw_name);
-
-            $chid = '';
-            if (isset($itm['ids']) && is_array($itm['ids'])) {
-                $chid = $itm['ids']['id'] ?? '';
-            }
-            if (!$chid) $chid = $itm['id'] ?? '';
-
-            $url = $itm['url'] ?? ($itm['play'] ?? '');
-            if (!$url && $chid) {
-                $url = "https://vavoo.to/vavoo-iptv/play/$chid";
-            } elseif ($url && strpos($url, '/play/') !== false && strpos($url, '/vavoo-iptv/') === false) {
-                $url = preg_replace('#^https?://[^/]+/play/#', 'https://vavoo.to/vavoo-iptv/play/', $url);
-            }
-            if (!$url) continue;
-
-            $logo = '';
-            if (isset($itm['images']) && is_array($itm['images'])) {
-                $logo = $itm['images']['logo'] ?? ($itm['images']['poster'] ?? '');
-            }
-            if (!$logo) $logo = $itm['logo'] ?? ($itm['poster'] ?? '');
-
-            $tvg = '';
-            if (isset($itm['ids']) && is_array($itm['ids'])) {
-                $tvg = $itm['ids']['tvg'] ?? '';
-            }
-
-            $channels[] = [
-                'name'   => $name, 
-                'url'    => $url, 
-                'group'  => $resolved_group,
-                'logo'   => $logo, 
-                'tvg_id' => $tvg,
-            ];
-        }
-        $cursor = $data['nextCursor'] ?? 0;
-        if (!$cursor) break;
+function getSortKey(array $ch, int $countryOrder, array $categoryPriority): array
+{
+    $group = $ch['group'];
+    if (isset($categoryPriority[$group])) {
+        return [$categoryPriority[$group], mb_strtolower($group, 'UTF-8'), mb_strtolower($ch['name'], 'UTF-8')];
     }
+
+    return [100 + $countryOrder, mb_strtolower($group, 'UTF-8'), mb_strtolower($ch['name'], 'UTF-8')];
+}
+
+function httpGetJson(string $url, array $headers): array
+{
+    $ch = curl_init($url);
+    $headerLines = [];
+    foreach ($headers as $k => $v) {
+        $headerLines[] = $k . ': ' . $v;
+    }
+
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_HTTPHEADER     => $headerLines,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYHOST => 0,
+    ]);
+
+    $body = curl_exec($ch);
+    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+
+    if ($body === false || $httpCode >= 400) {
+        throw new RuntimeException($err ?: "HTTP {$httpCode}");
+    }
+
+    $decoded = json_decode($body, true);
+    if (!is_array($decoded)) {
+        throw new RuntimeException('Geçersiz JSON yanıtı');
+    }
+
+    return $decoded;
+}
+
+function fetchGroup(
+    string $engName,
+    string $trName,
+    bool $useTrGroupTitle,
+    array $initialCursors,
+    array $headers
+): array {
+    $channels = [];
+    $seenEntries = [];
+    $visitedCursors = [];
+    $cursorQueue = $initialCursors;
+    $idx = 0;
+    $consecutiveEmpty = 0;
+
+    while ($idx < count($cursorQueue)) {
+        $cursor = (int) $cursorQueue[$idx];
+        $idx++;
+
+        if (isset($visitedCursors[$cursor])) {
+            continue;
+        }
+        $visitedCursors[$cursor] = true;
+
+        $query = http_build_query([
+            'region'        => 'TR',
+            'language'      => 'tr',
+            'sort'          => 'name',
+            'filter[group]' => $engName,
+            'cursor'        => $cursor,
+        ]);
+        $url = 'https://geil.to/live/catalog/live/channels.json?' . $query;
+
+        try {
+            $payload = httpGetJson($url, $headers);
+
+            $items = [];
+            $nextCursor = null;
+
+            if (array_is_list($payload)) {
+                $items = $payload;
+            } else {
+                $items = is_array($payload['items'] ?? null) ? $payload['items'] : [];
+                $nextCursor = $payload['next_cursor'] ?? ($payload['cursor_next'] ?? null);
+            }
+
+            if (is_int($nextCursor) && $nextCursor > $cursor && !isset($visitedCursors[$nextCursor])) {
+                $cursorQueue[] = $nextCursor;
+            }
+
+            if (count($items) === 0) {
+                $consecutiveEmpty++;
+                if ($consecutiveEmpty >= 3 && $cursor > 1000) {
+                    break;
+                }
+                continue;
+            }
+
+            $consecutiveEmpty = 0;
+            $newAddedInPage = 0;
+
+            foreach ($items as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $chId = trim((string) ($item['id'] ?? ''));
+                $rawName = trim((string) ($item['name'] ?? ''));
+                $tvgId = trim((string) ($item['tvg_id'] ?? ''));
+
+                if ($chId === '' || $rawName === '') {
+                    continue;
+                }
+
+                $cleanedName = cleanChannelName($rawName);
+
+                if ($engName === 'Turkey') {
+                    $primaryGroup = categorizeChannel($rawName);
+                    $targetGroups = [$primaryGroup];
+                    if (hasSportKeyword($rawName) && !in_array('TR Spor', $targetGroups, true)) {
+                        $targetGroups[] = 'TR Spor';
+                    }
+                } else {
+                    $targetGroups = [$useTrGroupTitle ? $trName : $engName];
+                }
+
+                foreach ($targetGroups as $groupLabel) {
+                    $entryKey = $chId . "\0" . $groupLabel;
+                    if (isset($seenEntries[$entryKey])) {
+                        continue;
+                    }
+                    $seenEntries[$entryKey] = true;
+                    $channels[] = [
+                        'id'     => $chId,
+                        'name'   => $cleanedName,
+                        'group'  => $groupLabel,
+                        'tvg_id' => $tvgId,
+                    ];
+                    $newAddedInPage++;
+                }
+            }
+
+            if (count($items) >= 50 && $newAddedInPage > 0) {
+                $nextGuess = $cursor + count($items);
+                if (!isset($visitedCursors[$nextGuess]) && !in_array($nextGuess, $cursorQueue, true)) {
+                    $cursorQueue[] = $nextGuess;
+                }
+            }
+        } catch (Throwable $exc) {
+            continue;
+        }
+    }
+
     return $channels;
 }
 
-// ============================================================
-//  M3U ÜRETİMİ VE DOSYAYA KAYDETME
-// ============================================================
-function build_m3u($channels, $proxies) {
-    $out = ["#EXTM3U"];
-    $proxy_count = count($proxies);
-    $proxy_index = 0;
-
+function buildM3uContent(array $channels): string
+{
+    $lines = ['#EXTM3U'];
     foreach ($channels as $ch) {
-        $logo = $ch['logo'] ? ' tvg-logo="' . $ch['logo'] . '"' : '';
-        $tvg  = $ch['tvg_id'] ? ' tvg-id="' . $ch['tvg_id'] . '"' : '';
-        
-        $out[] = '#EXTINF:-1' . $tvg . ' tvg-name="' . $ch['name'] . '"'
-               . $logo . ' group-title="' . $ch['group'] . '",' . $ch['name'];
-        
-        $active_proxy = $proxies[$proxy_index % $proxy_count];
-        $proxy_index++;
-
-        $out[] = rtrim($active_proxy, '/') . '/?url=' . urlencode($ch['url']) . '&master&transport=http&.m3u8';
+        $chId = $ch['id'];
+        $name = str_replace(["\r", "\n"], ' ', $ch['name']);
+        $group = $ch['group'];
+        $tvgId = $ch['tvg_id'];
+        $lines[] = sprintf('#EXTINF:-1 tvg-id="%s" group-title="%s",%s', $tvgId, $group, $name);
+        $lines[] = "http://vavoo.net/live2/play3/{$chId}.m3u8";
     }
-    return implode("\n", $out) . "\n";
+    return implode("\n", $lines) . "\n";
 }
 
-// ============================================================
-//  ANA İŞLEM
-// ============================================================
-$sig = get_signature();
-if (!$sig) { 
-    http_response_code(500); 
-    exit('Imza alinamadi'); 
+$allChannels = [];
+$useTrGroups = in_array(
+    strtolower((string) (getenv('USE_TR_GROUPS') ?: 'false')),
+    ['1', 'true', 'yes'],
+    true
+);
+
+$headers = [
+    'Accept'     => 'application/json',
+    'Referer'    => 'https://geil.to/',
+    'User-Agent' => 'AirTV-STB/1.0.0',
+];
+
+foreach ($countries as $countryOrder => [$engName, $trName]) {
+    $groupChannels = fetchGroup($engName, $trName, $useTrGroups, $initialCursors, $headers);
+    foreach ($groupChannels as $ch) {
+        $allChannels[] = [$countryOrder, $ch];
+    }
 }
 
-$all_channels = [];
-foreach (DEFAULT_GROUPS as $g) {
-    $all_channels = array_merge($all_channels, fetch_catalog_group($g, $sig));
-}
+usort($allChannels, static function (array $a, array $b) use ($categoryPriority): int {
+    $ka = getSortKey($a[1], $a[0], $categoryPriority);
+    $kb = getSortKey($b[1], $b[0], $categoryPriority);
+    if ($ka[0] !== $kb[0]) {
+        return $ka[0] <=> $kb[0];
+    }
+    $cmpGroup = strcmp($ka[1], $kb[1]);
+    if ($cmpGroup !== 0) {
+        return $cmpGroup;
+    }
+    return strcmp($ka[2], $kb[2]);
+});
 
-if (empty($all_channels)) {
-    http_response_code(404);
-    exit('Kanal bulunamadi');
-}
+$sortedChannels = array_map(static fn(array $item): array => $item[1], $allChannels);
+$m3uContent = buildM3uContent($sortedChannels);
 
-$m3u_content = build_m3u($all_channels, $worker_proxies);
+$outDir = dirname($outputFile);
+if ($outDir !== '' && $outDir !== '.' && !is_dir($outDir)) {
+    mkdir($outDir, 0777, true);
+}
 
 // İsteğe bağlı olarak içeriği hem OUTPUT_FILE dosyasına yazabilir
 // hem de doğrudan indirebilirsiniz:
-file_put_contents(OUTPUT_FILE, $m3u_content);
+file_put_contents($outputFile, $m3u_content ?? $m3uContent);
 
-header("Content-Type: audio/x-mpegurl; charset=utf-8");
-header('Content-Disposition: attachment; filename="' . OUTPUT_FILE . '"');
-header("Pragma: no-cache");
-header("Expires: 0");
+while (ob_get_level() > 0) {
+    ob_end_clean();
+}
 
-echo $m3u_content;
+header('Content-Type: audio/x-mpegurl; charset=utf-8');
+header('Content-Disposition: attachment; filename="' . basename($outputFile) . '"');
+header('Pragma: no-cache');
+header('Expires: 0');
+
+echo $m3uContent;
 exit;
