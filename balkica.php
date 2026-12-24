@@ -1,4 +1,4 @@
-8<?php
+<?php
 error_reporting(0);
 ini_set('memory_limit', '256M');
 set_time_limit(0);
